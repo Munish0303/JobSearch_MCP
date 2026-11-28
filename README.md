@@ -8,7 +8,7 @@ Three small [MCP](https://modelcontextprotocol.io) servers for searching German 
 | `linkedin-jobs` | LinkedIn public job pages | no | `search_jobs`, `get_job` |
 | `arbeitsagentur` | [Bundesagentur für Arbeit Jobbörse](https://www.arbeitsagentur.de/jobsuche/) | no | `search_jobs`, `get_job` |
 
-They return compact plain text, not raw HTML or JSON, so a search costs the model a few hundred tokens instead of tens of thousands. Search results come back as one line per job:
+They return compact plain text, not raw HTML or JSON, so a search costs the model a few hundred tokens instead of thousands (see [Token savings](#token-savings-vs-browsing-with-claude-cowork)). Search results come back as one line per job:
 
 ```
 id | title | company | location | posted date
@@ -17,6 +17,37 @@ id | title | company | location | posted date
 You then call `get_job` only for the ones worth reading.
 
 All three servers use the same region keys (`nrw`, `hessen`, `bayern`, `bw`, `berlin`, …), so one search can run on every board without changes.
+
+## Token savings vs. browsing with Claude Cowork
+
+Without these servers, an agent like Claude Cowork searches job boards by driving a browser: it opens the results page, reads the page text, takes screenshots, and opens each job. All of that goes into the context window. The MCP servers read the same pages and return only the fields you need.
+
+Measured on 2026-11-28 with "Werkstudent Data Science" in NRW (tokens counted with `tiktoken` cl100k as a stand-in for Claude's tokenizer):
+
+| Task | MCP tool output | Browser: visible page text | Browser: raw HTML |
+|---|---:|---:|---:|
+| StepStone search (25 jobs) | **963** | 8,548 | 458,606 |
+| StepStone job detail | **678** | 2,116 | 252,309 |
+| LinkedIn search, per job | **~43** (425 for 10) | ~81 (4,869 for 60) | ~1,380 |
+| Arbeitsagentur search | **529** (11 relevant of 74 hits) | n/a (JavaScript app) | 35,350 as raw API JSON |
+| Arbeitsagentur job detail | **783** | n/a | 1,245 as raw API JSON |
+
+"Visible page text" is roughly what a browser tool's get-page-text call returns, and it's the lower bound for browsing. Screenshots come on top: a 1280×800 screenshot costs about 1,400 tokens.
+
+**A typical session** (search StepStone, then read 5 jobs):
+
+| Approach | Tokens |
+|---|---:|
+| MCP (`search_jobs` + 5 × `get_job`) | **~4,350** |
+| Browser, page text only | ~19,100 (**4.4× more**) |
+| Browser, page text + one screenshot per page | ~27,500 (**6.3× more**) |
+
+Two more savings don't show up in the table:
+
+- **Filtering happens before the model sees anything.** `exclude`, `posted_within`, `only_new` and the Arbeitsagentur Werkstudent title filter drop jobs inside the server, so 74 raw hits become 11 lines.
+- **Fewer turns.** One `search_jobs` call with `region="nrw,hessen"` replaces several page loads, scrolls and clicks, and each extra turn re-sends the whole conversation.
+
+The numbers change with the day's listings. To measure them yourself, run `python benchmarks/token_benchmark.py . results.json` (needs `pip install tiktoken lxml`).
 
 ## Install
 
